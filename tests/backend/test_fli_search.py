@@ -1,8 +1,11 @@
+import base64
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from fli.models import Airline
+from fli.models.google_flights.base import earliest_searchable_date
+from fli.search._tfs import build_tfs
 
 from src.services import fli_search
 from src.services.fli_search import FlightQuery, ScrapeResult, resolve_filters, scrape_prices
@@ -10,6 +13,17 @@ from src.utils.filters import CabinClass, MaxStops, SearchFilters
 
 DEPARTURE = datetime(2025, 12, 1, 9, 0, tzinfo=UTC)
 ARRIVAL = datetime(2025, 12, 1, 12, 0, tzinfo=UTC)
+
+# Google Flights metro codes, listed here independently of the service module.
+METRO_CODES = (
+    'BJS BUE CHI JKT LON MIL MOW NYC OSA PAR REK RIO ROM SAO SEL SPK STO TCI TYO '
+    'WAS YMQ YTO'.split()
+)
+
+
+def _decoded_tfs(filters):
+    encoded = build_tfs(filters)
+    return base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4))
 
 
 def _result(fare, number='123', airline=None):
@@ -76,13 +90,88 @@ def test_empty_search_returns_empty_results(app, fake_search, query):
     assert result[0] == ScrapeResult(success=True, results=[])
 
 
-def test_unknown_airport_returns_typed_error(app, fake_search, query):
-    unknown = FlightQuery('ZZZ', 'NRT', date(2025, 12, 1))
+@pytest.mark.parametrize(
+    ('origin', 'expected_message'),
+    [('ZZZ', 'Unknown airport code: ZZZ'), ('zzz', 'Unknown airport code: ZZZ')],
+)
+def test_unknown_airport_returns_typed_error(app, fake_search, origin, expected_message):
+    unknown = FlightQuery(origin, 'NRT', date(2025, 12, 1))
     with app.app_context():
         result = scrape_prices([unknown])
 
     assert result[0].success is False
-    assert 'Unknown airport code' in result[0].error_message
+    assert result[0].error_message == expected_message
+    assert fake_search.calls == []
+
+
+def test_concrete_airports_keep_single_airport_segments(app, fake_search, query):
+    with app.app_context():
+        result = scrape_prices([query])
+
+    assert result[0].success is True
+    sent = fake_search.calls[0]['filters']
+    segment = sent.flight_segments[0]
+    assert segment.departure_airport == [['HKG', 0]]
+    assert segment.arrival_airport == [['NRT', 0]]
+    decoded = _decoded_tfs(sent)
+    assert b'HKG' in decoded and b'NRT' in decoded
+
+
+@pytest.mark.parametrize('code', METRO_CODES)
+@pytest.mark.parametrize('metro_is_origin', [True, False])
+def test_metro_code_passes_through_as_single_raw_location(app, fake_search, code, metro_is_origin):
+    leg = FlightQuery(
+        code if metro_is_origin else 'HKG',
+        'HKG' if metro_is_origin else code,
+        date.today() + timedelta(days=30),
+    )
+    with app.app_context():
+        result = scrape_prices([leg])
+
+    assert result[0].success is True
+    sent = fake_search.calls[0]['filters']
+    segment = sent.flight_segments[0]
+    metro = segment.departure_airport if metro_is_origin else segment.arrival_airport
+    concrete = segment.arrival_airport if metro_is_origin else segment.departure_airport
+    assert concrete == [['HKG', 0]]
+    assert len(metro) == 1
+    assert metro[0][1] == 0
+    assert metro[0][0] == code
+    assert code.encode() in _decoded_tfs(sent)
+
+
+def test_lowercase_metro_code_normalizes(app, fake_search):
+    leg = FlightQuery('hkg', 'tyo', date.today() + timedelta(days=30))
+    with app.app_context():
+        result = scrape_prices([leg])
+
+    assert result[0].success is True
+    segment = fake_search.calls[0]['filters'].flight_segments[0]
+    assert segment.departure_airport == [['HKG', 0]]
+    assert segment.arrival_airport == [['TYO', 0]]
+
+
+@pytest.mark.parametrize('code', ['HKG', 'TYO'])
+def test_same_code_rejected_without_search(app, fake_search, code):
+    leg = FlightQuery(code, code, date.today() + timedelta(days=30))
+    with app.app_context():
+        result = scrape_prices([leg])
+
+    assert result[0].success is False
+    assert result[0].error_message and 'must differ' in result[0].error_message
+    assert fake_search.calls == []
+
+
+def test_past_date_metro_rejected_without_search(app, fake_search):
+    # fli's floor is UTC-today minus one day, so go one day below it.
+    leg = FlightQuery('TYO', 'HKG', earliest_searchable_date() - timedelta(days=1))
+    with app.app_context():
+        result = scrape_prices([leg])
+
+    assert result[0].success is False
+    assert (
+        result[0].error_message and 'Travel date cannot be in the past' in result[0].error_message
+    )
     assert fake_search.calls == []
 
 
