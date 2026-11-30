@@ -36,6 +36,12 @@ _STOPS = {
     MaxStops.ONE_STOP: FliMaxStops.ONE_STOP_OR_FEWER,
     MaxStops.TWO_PLUS_STOPS: FliMaxStops.TWO_OR_FEWER_STOPS,
 }
+# Google Flights metro (city) codes verified against Google's airport picker on
+# 2026-11-29; passed to Google verbatim, never expanded. Not exhaustive.
+_METRO_CODES = frozenset(
+    'BJS BUE CHI JKT LON MIL MOW NYC OSA PAR REK RIO ROM SAO SEL SPK STO TCI TYO '
+    'WAS YMQ YTO'.split()
+)
 
 
 @dataclass
@@ -95,23 +101,30 @@ def _lookup_airline(code: str) -> Airline:
 
 
 def _search_leg(query: FlightQuery, currency_code: str, filters: SearchFilters) -> list[Flight]:
-    try:
-        departure = Airport.__members__[query.origin.upper()]
-        arrival = Airport.__members__[query.destination.upper()]
-        airlines = [_lookup_airline(code) for code in filters.airlines]
-    except KeyError as exc:
-        raise ValueError(f'Unknown airport code: {exc.args[0]}') from None
+    origin = query.origin.upper()
+    destination = query.destination.upper()
+
+    for code in (origin, destination):
+        if code not in Airport.__members__ and code not in _METRO_CODES:
+            raise ValueError(f'Unknown airport code: {code}')
+    # Raw strings are invisible to FlightSegment.validate_airports, so reject the pair here.
+    if origin == destination:
+        raise ValueError(f'Origin and destination must differ: {origin}')
+    airlines = [_lookup_airline(code) for code in filters.airlines]
+
+    travel_date = query.flight_date.isoformat()
+    FlightSegment.validate_travel_date(travel_date)
+    # model_construct skips validation; the codes were checked above and the date replayed.
+    segment = FlightSegment.model_construct(
+        departure_airport=[[origin, 0]],
+        arrival_airport=[[destination, 0]],
+        travel_date=travel_date,
+    )
 
     search_filters = FlightSearchFilters(
         trip_type=TripType.ONE_WAY,
         passenger_info=PassengerInfo(adults=1),
-        flight_segments=[
-            FlightSegment(
-                departure_airport=[[departure, 0]],
-                arrival_airport=[[arrival, 0]],
-                travel_date=query.flight_date.isoformat(),
-            )
-        ],
+        flight_segments=[segment],
         seat_type=_SEAT_TYPES[filters.cabin_class],
         stops=_STOPS[filters.max_stops],
         airlines=airlines or None,
