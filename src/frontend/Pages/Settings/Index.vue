@@ -125,7 +125,7 @@ function sendTestEmail() {
             "
           >
             <label
-              class="label cursor-pointer justify-start gap-4 rounded-lg border border-base-300/70 bg-base-200/40 px-4 py-4"
+              class="flex cursor-pointer items-center gap-4 rounded-lg border border-base-300/70 bg-base-200/40 px-4 py-4"
             >
               <input
                 v-model="itineraryForm.disableDeparturedItineraries"
@@ -220,7 +220,7 @@ function sendTestEmail() {
 
               <FieldError field="currency.fxratesApiKey" />
 
-              <p class="label text-xs text-base-content/55">
+              <p class="text-xs text-base-content/55">
                 留空時系統仍會嘗試獲取匯率數據。若失敗，請到 FXRatesAPI 註冊以取得 API 金鑰。
               </p>
             </fieldset>
@@ -237,7 +237,7 @@ function sendTestEmail() {
 
               <FieldError field="currency.cacheTtl" />
 
-              <p class="label text-xs text-base-content/55">
+              <p class="text-xs text-base-content/55">
                 快取時間愈短，匯率數據愈貼近現實，但亦會增加 API 查詢次數。建議根據 FXRatesAPI
                 的用量限制與更新頻率進行調整。
               </p>
@@ -345,9 +345,7 @@ function sendTestEmail() {
 
               <FieldError field="smtp.senderEmail" />
 
-              <p class="label text-xs text-base-content/55">
-                留空則預設使用登入的用戶名稱作為寄件者電郵
-              </p>
+              <p class="text-xs text-base-content/55">留空則預設使用登入的用戶名稱作為寄件者電郵</p>
             </fieldset>
 
             <fieldset class="fieldset">
@@ -363,7 +361,7 @@ function sendTestEmail() {
             </fieldset>
 
             <label
-              class="label cursor-pointer justify-start gap-4 rounded-lg border border-base-300/70 bg-base-200/40 px-4 py-4"
+              class="flex cursor-pointer items-center gap-4 rounded-lg border border-base-300/70 bg-base-200/40 px-4 py-4"
             >
               <input v-model="smtpForm.requireAuth" type="checkbox" class="toggle toggle-primary" />
 
@@ -509,7 +507,7 @@ function sendTestEmail() {
 
               <FieldError field="email.recipients" />
 
-              <p class="label text-xs text-base-content/55">每行填寫一個電郵地址</p>
+              <p class="text-xs text-base-content/55">每行填寫一個電郵地址</p>
             </fieldset>
 
             <button type="submit" :disabled="emailForm.processing" class="btn w-full btn-primary">
